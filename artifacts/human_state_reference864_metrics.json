@@ -1,0 +1,112 @@
+{
+  "dataset": "reference 864 (seed 20261107-train-v1), folds artifacts/reference_folds.csv (seed 41)",
+  "detector_oof": {
+    "episodes": 864,
+    "per_fold": {
+      "0": {
+        "train_patches": 2113989,
+        "positives": 1541873,
+        "patch_AP": 0.9977173621124641,
+        "fit_seconds": 93.5
+      },
+      "1": {
+        "train_patches": 2110585,
+        "positives": 1529569,
+        "patch_AP": 0.9975689926188009,
+        "fit_seconds": 98.2
+      },
+      "2": {
+        "train_patches": 2086052,
+        "positives": 1514374,
+        "patch_AP": 0.9966998599056137,
+        "fit_seconds": 87.0
+      }
+    },
+    "patch_AP_overall": 0.9972576843365528,
+    "frame_IoU_mean_visible": 0.9289754217731997,
+    "frames_visible": 7476,
+    "frames_total": 7776,
+    "detection_recall": 0.99812734082397,
+    "false_detection_rate": 0.5133333333333333,
+    "position_error_m": {
+      "median": 0.1356162428855896,
+      "p75": 0.16002364456653595,
+      "p90": 0.1931065171957016,
+      "p95": 0.2800438106060028
+    },
+    "position_bias_m": {
+      "x": -0.08507725596427917,
+      "z": 0.019586440175771713
+    }
+  },
+  "position_velocity_refinement": {
+    "ray_offset_by_fold": {
+      "0": 0.12140690255535468,
+      "1": 0.12357969976538569,
+      "2": 0.11946996940296077
+    },
+    "position_error_m": {
+      "before": {
+        "median": 0.1365,
+        "p75": 0.1617,
+        "p90": 0.2145,
+        "p95": 0.359,
+        "frames": 7616
+      },
+      "fixed_offset": {
+        "median": 0.041,
+        "p75": 0.0849,
+        "p90": 0.1888,
+        "p95": 0.307,
+        "frames": 7407
+      },
+      "learned": {
+        "median": 0.0291,
+        "p75": 0.0524,
+        "p90": 0.1054,
+        "p95": 0.232,
+        "frames": 7407
+      }
+    },
+    "velocity_error_mps": {
+      "before_plain_fit": {
+        "median": 0.0879,
+        "p90": 0.7013,
+        "still_vs_moving_agreement": 0.7801,
+        "episodes": 864
+      },
+      "fixed_offset_robust": {
+        "median": 0.0552,
+        "p90": 0.4334,
+        "still_vs_moving_agreement": 0.8014,
+        "episodes": 861
+      },
+      "learned_robust": {
+        "median": 0.0325,
+        "p90": 0.3721,
+        "still_vs_moving_agreement": 0.8479,
+        "episodes": 861
+      }
+    }
+  },
+  "risk_model_oof_scores": {
+    "cv_human": {
+      "baseline": 0.7635237911667032,
+      "human_only": 0.7780034880394044,
+      "baseline+human": 0.7794798800020993,
+      "baseline+human_oracle": 0.8131865434613097
+    },
+    "cv_human_refined": {
+      "baseline": 0.7635237911667032,
+      "human_only": 0.7779599691536943,
+      "baseline+human": 0.7770819392677282,
+      "baseline+human_oracle": 0.8119285227013259
+    },
+    "cv_human_learned": {
+      "baseline": 0.7635237911667032,
+      "human_only": 0.780212688680758,
+      "baseline+human": 0.7805724265974121,
+      "baseline+human_oracle": 0.8119285227013259
+    }
+  }
+}
