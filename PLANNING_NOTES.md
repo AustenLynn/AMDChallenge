@@ -79,6 +79,10 @@ The first milestone is detailed in [Local validation and cloud pilot implementat
   - Quota request: EC2 "All G and VT Spot Instance Requests" to 4 vCPUs (request ID a5aa3090613e4dbf8831b3ba2137c9f03D0Mi1wH), **approved 2026-11-22; quota now 4**. On-Demand G/VT stays at 0.
 - Credits: expire in 2027 (user-reported 2026-11-22). Which services they cover is not yet recorded. Account plan still unchecked. Cost Explorer API calls are billed per request, so check these in the Billing console.
 
+## Pilot result (2026-11-22)
+
+The pilot reproduced the full 864-episode reference set exactly in about 37 min, for about USD 0.15 (details in docs/PILOT_RUNBOOK.md). The baseline OOF score is 0.7635 against 0.7300 for the constant. Generation is far cheaper than allocated: roughly USD 0.20 per 1,000 episodes. Additional independent episodes (new seeds, new workspaces, their own folds and metadata from their ledgers) are now the cheapest lever, and the next decision is how many to generate.
+
 ## References
 
 - [Competition rules and evaluation](https://zindi.world/competitions/amd-global-physical-ai-safety-challenge)

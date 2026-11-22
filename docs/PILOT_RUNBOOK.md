@@ -97,3 +97,42 @@ Every case ends with evidence in S3, a bounded instance and no automatic extra s
 - [ ] Explicit go-ahead for this launch.
 - [x] Local dry run (2026-11-22, `localsim/setup.sh`). All setup steps pass in about 3 min: Miniforge 9 s, conda env 48 s, habitat-lab 15 s with `IMPORT_OK 0.3.3 0.3.3`, uv baseline 2 s, assets 97 s with 1,173 files hash-verified (266 MB). The conda env takes 4.1 GB. The smoke test fails as expected without NVIDIA: `WindowlessEglApplication::tryCreateContext(): unable to find CUDA device 0 among 2 EGL devices`. Mesa CPU EGL is not a fallback for this habitat-sim build, so a GPU instance stays necessary.
 - AMD Phase 2 path: still undecided (see PLANNING_NOTES.md).
+
+## Launch record
+
+| Field | Value |
+| --- | --- |
+| Run ID | `pilot-20261122-2034` |
+| Instance / Spot request | `i-0edba9615d6ed7cb7` / `sir-atwr33zj` |
+| Launched | 2026-11-22 20:35:27 UTC by `amdchallenge-dev`; hard cap ≈ 06:35 UTC 2026-11-23 |
+| AZ / Spot price at launch | us-east-1f / USD 0.2185/h (max 0.30). us-east-1a had no g4dn.xlarge capacity (InsufficientInstanceCapacity); nothing was created by that attempt. |
+| AMI | ami-0a654363d2b9a01db (DLAMI Base OSS Nvidia, Ubuntu 22.04, 20261113) |
+| Bucket / outputs | `s3://amdchallenge-339712712127-use1/pilot-20261122-2034/` |
+| Security group | `sg-099843e6f94a04ca1` (no inbound) |
+
+## Pilot report (2026-11-22)
+
+**Outcome: `COMPLETE 864`.** The pilot ran the full reference recipe inside the cap, so it also fulfils the reference-generation step.
+
+| Measure | Value |
+| --- | --- |
+| Wall time | 20:35:27 launch → 21:11:50 FINISH (≈ 37 min billed incl. boot/shutdown) |
+| Setup / assets / smoke | 57 s / 22 s / 17 s (smoke: 12.0 s first episode incl. parity, 3.4 s second) |
+| Reference generation | 864 episodes in ≈ 34 min on 3 workers ≈ 25–28 episodes/min; ≈ 9.5 episodes/min/worker. The final large scene was slower. |
+| GPU | Tesla T4 (DLAMI driver), EGL rendering worked with no changes |
+| Output | 1,735 objects, 1.01 GB (inputs + annotations + ledgers) |
+| Estimated cost | ≈ USD 0.15 (0.62 h × USD 0.2185 Spot + gp3 + IPv4); S3 ≈ USD 0.02/month |
+| Teardown | Self-shutdown at FINISH; termination and volume deletion verified separately |
+
+**Verification (local):** the same 864 IDs as the reference Train.csv; labels identical in every row (max abs difference 0.0); every NPZ has the documented shapes with finite values; 108/108 native-rollout parity checks with 0 differences.
+
+**Baseline (3-fold, seed 41, `competition.cv_baseline`):**
+
+| Model | Fold 0 | Fold 1 | Fold 2 | OOF score |
+| --- | ---: | ---: | ---: | ---: |
+| Supplied ExtraTrees features | 0.7653 | 0.7503 | 0.7773 | **0.7635** |
+| Train-fold mean constant | 0.7352 | 0.7154 | 0.7413 | 0.7300 |
+
+The forward-action targets carry most of the error (RMSE 0.27/0.38/0.41 for 1/2/3 s). Stop-action targets barely improve over the constant (≈ 0.09–0.13). The hardest families are crossing_left, sustained_crossing and delayed_crossing (mean RMSE ≈ 0.27–0.29). For merging, turning_away and passing the model is no better than the constant.
+
+**Projection:** at the measured rate, 10,000 additional episodes ≈ 6.5 h on one g4dn.xlarge ≈ USD 1.5–2 at current Spot prices. Data volume is no longer budget-limited; disk/S3 use (≈ 1.2 MB per episode) and local feature/training time are the practical limits.

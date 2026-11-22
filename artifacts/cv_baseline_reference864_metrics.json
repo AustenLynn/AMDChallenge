@@ -1,0 +1,154 @@
+{
+  "rows": 864,
+  "features": 646,
+  "kit_starter_baseline_sha256": "b9cdf648bbe2fad7fddc604e728091a5cb0b2c28625912c9666d3404505382ea",
+  "folds_file": "artifacts/reference_folds.csv",
+  "subset": false,
+  "extratrees": {
+    "rows": 864,
+    "rmse_by_target": {
+      "risk_forward_1s": 0.2735119581833734,
+      "risk_forward_2s": 0.3775816414756796,
+      "risk_forward_3s": 0.4052878181061514,
+      "risk_slow_1s": 0.1796420123934296,
+      "risk_slow_2s": 0.24356117381142647,
+      "risk_slow_3s": 0.29226392950661234,
+      "risk_stop_1s": 0.09417645808887716,
+      "risk_stop_2s": 0.12816956662500575,
+      "risk_stop_3s": 0.13409132130911508
+    },
+    "mean_rmse": 0.23647620883329676,
+    "score": 0.7635237911667032
+  },
+  "constant": {
+    "rows": 864,
+    "rmse_by_target": {
+      "risk_forward_1s": 0.3474789388232064,
+      "risk_forward_2s": 0.44342894195674415,
+      "risk_forward_3s": 0.44623465980454596,
+      "risk_slow_1s": 0.20009098686252247,
+      "risk_slow_2s": 0.2871461156813921,
+      "risk_slow_3s": 0.3381257041877573,
+      "risk_stop_1s": 0.0951263802435934,
+      "risk_stop_2s": 0.1329484455402824,
+      "risk_stop_3s": 0.1397891884198067
+    },
+    "mean_rmse": 0.2700410401688723,
+    "score": 0.7299589598311277
+  },
+  "per_fold": {
+    "0": {
+      "rows": 291,
+      "score_model": 0.7652926035951364,
+      "score_constant": 0.735206311225902
+    },
+    "1": {
+      "rows": 282,
+      "score_model": 0.7502589633208244,
+      "score_constant": 0.7153587564485806
+    },
+    "2": {
+      "rows": 291,
+      "score_model": 0.7772988530811586,
+      "score_constant": 0.741344256134715
+    }
+  },
+  "groups": {
+    "family": {
+      "crossing_left": {
+        "rows": 72,
+        "mean_rmse_extratrees": 0.2935254086681305,
+        "mean_rmse_constant": 0.33644940756445624
+      },
+      "crossing_right": {
+        "rows": 72,
+        "mean_rmse_extratrees": 0.22993549929007218,
+        "mean_rmse_constant": 0.24533711988074178
+      },
+      "delayed_crossing": {
+        "rows": 72,
+        "mean_rmse_extratrees": 0.27277481149785976,
+        "mean_rmse_constant": 0.3321265999003174
+      },
+      "following": {
+        "rows": 36,
+        "mean_rmse_extratrees": 0.17017521284493298,
+        "mean_rmse_constant": 0.19631777068604858
+      },
+      "hesitant_crossing": {
+        "rows": 108,
+        "mean_rmse_extratrees": 0.22211537139783927,
+        "mean_rmse_constant": 0.25556183721181847
+      },
+      "late_crossing": {
+        "rows": 108,
+        "mean_rmse_extratrees": 0.2503116379932977,
+        "mean_rmse_constant": 0.28744948963186234
+      },
+      "merging": {
+        "rows": 36,
+        "mean_rmse_extratrees": 0.1683765919620802,
+        "mean_rmse_constant": 0.15639214851256272
+      },
+      "moving_away": {
+        "rows": 36,
+        "mean_rmse_extratrees": 0.1585983012343664,
+        "mean_rmse_constant": 0.1626202114417998
+      },
+      "passing": {
+        "rows": 36,
+        "mean_rmse_extratrees": 0.14927943147256248,
+        "mean_rmse_constant": 0.1500186815449625
+      },
+      "sustained_crossing": {
+        "rows": 144,
+        "mean_rmse_extratrees": 0.28190860885088875,
+        "mean_rmse_constant": 0.3054169750326763
+      },
+      "turning_away": {
+        "rows": 36,
+        "mean_rmse_extratrees": 0.15451923413802746,
+        "mean_rmse_constant": 0.15341405458669524
+      },
+      "weaving_merge": {
+        "rows": 108,
+        "mean_rmse_extratrees": 0.1484066019812049,
+        "mean_rmse_constant": 0.19957405209496065
+      }
+    },
+    "scene": {
+      "large": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.2133894903080218,
+        "mean_rmse_constant": 0.25094514389244627
+      },
+      "medium": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.23960033575586154,
+        "mean_rmse_constant": 0.2746336578569959
+      },
+      "small": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.2508550613313314,
+        "mean_rmse_constant": 0.2796864087827665
+      }
+    },
+    "avatar": {
+      "female_2": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.25065181241008083,
+        "mean_rmse_constant": 0.28804942198405614
+      },
+      "male_0": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.22579227263073104,
+        "mean_rmse_constant": 0.25085089649907455
+      },
+      "neutral_0": {
+        "rows": 288,
+        "mean_rmse_extratrees": 0.2281219751905098,
+        "mean_rmse_constant": 0.26566717611971274
+      }
+    }
+  }
+}
