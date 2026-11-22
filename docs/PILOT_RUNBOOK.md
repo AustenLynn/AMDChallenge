@@ -136,3 +136,36 @@ Every case ends with evidence in S3, a bounded instance and no automatic extra s
 The forward-action targets carry most of the error (RMSE 0.27/0.38/0.41 for 1/2/3 s). Stop-action targets barely improve over the constant (≈ 0.09–0.13). The hardest families are crossing_left, sustained_crossing and delayed_crossing (mean RMSE ≈ 0.27–0.29). For merging, turning_away and passing the model is no better than the constant.
 
 **Projection:** at the measured rate, 10,000 additional episodes ≈ 6.5 h on one g4dn.xlarge ≈ USD 1.5–2 at current Spot prices. Data volume is no longer budget-limited; disk/S3 use (≈ 1.2 MB per episode) and local feature/training time are the practical limits.
+
+## Proposal: extra batch 1 (≈ 3,000 independent episodes) — not launched
+
+| Setting | Value |
+| --- | --- |
+| Seed / workspace | `amdchallenge-extra-001`, a fresh workspace under its own run ID (`extra001-<UTC time>`) |
+| Size | `--per-cell 14` → 24 × 14 × 9 = **3,024 episodes**, the same scene/avatar/family mix as the reference (× 3.5) |
+| Futures / workers | 64 / 3 (same as reference) |
+| Instance | Unchanged from the pilot: one g4dn.xlarge Spot, max USD 0.30/h, DLAMI Ubuntu 22.04 (latest at launch), 100 GB gp3, no inbound, `amdchallenge-ec2`. Try us-east-1a, then us-east-1f. |
+| Script | `scripts/pilot_userdata.sh` now takes `__SEED__`, `__PER_CELL__`, `__EXPECTED__` and `__CAP_MIN__`. It shuts down immediately if a placeholder is unfilled or EXPECTED ≠ 24·PER_CELL·9. |
+| Hard cap | **240 min** (expected ≈ 120 min at the pilot's ≈ 25 episodes/min, so 2× headroom) |
+| Expected cost | ≈ 2.1 h × USD 0.22 + disk/IPv4 ≈ **USD 0.50** |
+| Worst case | 4 h × USD 0.30 + disk/IPv4 ≈ **USD 1.30**, plus ≈ USD 0.08/month S3 for ≈ 3.6 GB |
+| Budget position | Pilot ≈ USD 0.15; this keeps generation spend under USD 1.50 of the USD 20 allocation |
+
+**If the cap is hit:** status `PARTIAL`; ledgers are in S3. A relaunch with the **same run ID, seed and per-cell** resumes; that relaunch needs its own approval.
+
+**After download:**
+1. Validate as for the pilot: shapes, finite values, monotone targets, parity, and IDs disjoint from the reference 864.
+2. Derive metadata from the ledgers (`cell` = scene/avatar/family; this matched the reference metadata in 864/864 rows), then assign folds with `competition.folds` (seed 41). Each group has ≥ 14 episodes.
+3. Evaluate three ways:
+   - (a) 3-fold CV within the batch.
+   - (b) **Cross-seed check:** train on the 3,024, score on the reference 864. The seeds are independent, which mirrors scoring on unseen Test draws.
+   - (c) Final models train on all 3,888.
+
+### Extra batch 1 launch record
+
+| Field | Value |
+| --- | --- |
+| Run ID | `extra001-20261122-2218` (seed `amdchallenge-extra-001`, per-cell 14, expected 3,024, cap 240 min) |
+| Instance / Spot request | `i-0c9272ab916c91ce7` / `sir-9j7r2f3g` |
+| Launched | 2026-11-22 22:19:08 UTC by `amdchallenge-dev` in us-east-1a at USD 0.2015/h (max 0.30); cap ≈ 02:19 UTC |
+| AMI | ami-0a654363d2b9a01db |

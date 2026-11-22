@@ -1,15 +1,21 @@
 #!/bin/bash
 # EC2 user-data for the AMD challenge generation pilot. See docs/PILOT_RUNBOOK.md.
-# Unattended: setup -> EGL smoke test (2 episodes) -> timed 864-episode reference run (3 workers).
+# Unattended: setup -> EGL smoke test (2 episodes) -> generation run (3 workers) with seed/per-cell set at launch.
 # Hard runtime cap: the instance powers off (and, with shutdown behaviour = terminate, is deleted)
 # after CAP_MIN minutes. Progress is synced to S3 every SYNC_SEC seconds so it survives Spot loss.
 set -uo pipefail
 
 BUCKET="__BUCKET__"          # replaced at launch, e.g. amdchallenge-<account>-use1
 RUN_ID="__RUN_ID__"          # replaced at launch, e.g. pilot-20261123
-CAP_MIN="${CAP_MIN:-600}"    # hard cap, minutes
+CAP_MIN="__CAP_MIN__"        # hard cap, minutes (pilot: 600)
+SEED="__SEED__"              # reference recipe: 20261107-train-v1
+PER_CELL="__PER_CELL__"      # reference: 4  -> 24*PER_CELL*9 episodes
+EXPECTED="__EXPECTED__"      # reference: 864
 SYNC_SEC=300
 GRACE_MIN=10                 # stop workers and do a final sync this long before the cap
+
+case "$BUCKET$RUN_ID$CAP_MIN$SEED$PER_CELL$EXPECTED" in *__*) echo "unfilled placeholder" >&2; shutdown -h now; exit 1;; esac
+[ "$EXPECTED" -eq $((24 * PER_CELL * 9)) ] || { echo "EXPECTED != 24*PER_CELL*9" >&2; shutdown -h now; exit 1; }
 
 ROOT=/opt/pilot
 S3="s3://${BUCKET}/${RUN_ID}"
@@ -65,11 +71,11 @@ python simulator/generate.py --workspace "$SMOKE" --seed amdchallenge-smoke-001 
 stamp "SMOKE_DONE"
 sync_up
 
-# 5. Timed reference run; resumes from any ledgers already in S3.
+# 5. Generation run; resumes from any ledgers already in S3 for this RUN_ID.
 aws s3 sync "$S3/ref_ws/" "$REF/" --only-show-errors --exclude 'data/*' || true
 pids=()
 for w in 0 1 2; do
-  python simulator/generate.py --workspace "$REF" --seed 20261107-train-v1 --per-cell 4 --futures 64 --workers 3 --worker $w > "$ROOT/worker$w.log" 2>&1 &
+  python simulator/generate.py --workspace "$REF" --seed "$SEED" --per-cell "$PER_CELL" --futures 64 --workers 3 --worker $w > "$ROOT/worker$w.log" 2>&1 &
   pids+=($!)
 done
 DEADLINE=$(( T0 + (CAP_MIN - GRACE_MIN) * 60 ))
@@ -84,5 +90,5 @@ while :; do
 done
 rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
 [ $rc = 0 ] || finish "FAILED worker exit (see worker*.log)"
-python simulator/finalize.py --workspace "$REF" --workers 3 --expected 864 > "$ROOT/finalize.log" 2>&1 || finish "FAILED finalize"
-finish "COMPLETE 864"
+python simulator/finalize.py --workspace "$REF" --workers 3 --expected "$EXPECTED" > "$ROOT/finalize.log" 2>&1 || finish "FAILED finalize"
+finish "COMPLETE $EXPECTED"
