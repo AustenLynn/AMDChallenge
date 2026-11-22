@@ -1,0 +1,24 @@
+# Competition data and organizer kit: download from Zindi, do not redistribute
+/Train.csv
+/TrainMetadata.csv
+/Test.csv
+/SampleSubmission.csv
+/TestInputs/
+/*.zip
+/Phase1TrainGenerator/
+
+# Local simulator install and workspaces (re-create with localsim/setup.sh)
+/localsim/*
+!/localsim/setup.sh
+
+# Generated data, models, credentials
+*.npz
+*.pt
+*.pkl
+*.joblib
+training_key.bin
+generated/
+.aws/
+.env
+__pycache__/
+*.pyc
