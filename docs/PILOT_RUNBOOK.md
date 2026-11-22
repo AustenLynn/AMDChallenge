@@ -169,3 +169,6 @@ The forward-action targets carry most of the error (RMSE 0.27/0.38/0.41 for 1/2/
 | Instance / Spot request | `i-0c9272ab916c91ce7` / `sir-9j7r2f3g` |
 | Launched | 2026-11-22 22:19:08 UTC by `amdchallenge-dev` in us-east-1a at USD 0.2015/h (max 0.30); cap ≈ 02:19 UTC |
 | AMI | ami-0a654363d2b9a01db |
+| Outcome | **Spot interruption** at 22:21:57 UTC, 2 min 49 s after launch, just after `SMOKE_DONE`: `Server.SpotInstanceTermination` / `instance-terminated-no-capacity`. No episodes generated; smoke logs kept in S3. Instance terminated 22:28 UTC, 0 volumes left, Spot request closed. Cost: a few cents at most (AWS does not charge for a Spot instance it interrupts within the first hour). |
+| Diagnosis | us-east-1a (use1-az1) has a Spot placement score of **1/10** for g4dn.xlarge; us-east-1f (az5), 1b (az2), 1c (az4) and 1d (az6) score 9/10. The earlier InsufficientInstanceCapacity in 1a was the same signal. Prefer us-east-1f for relaunches. |
+| Relaunch (r2) | Run ID `extra001-20261122-2218-r2`, same seed/per-cell/cap; `i-0aa16d2e6d5e5ea65` / `sir-1s2g2bnh`, launched 22:54:22 UTC in **us-east-1f** at USD 0.221/h; cap ≈ 02:54 UTC |
