@@ -8,11 +8,11 @@ Prepared 2026-11-22. Status: **proposal; not launched**. Launching needs (a) the
 | --- | --- |
 | Region | us-east-1 |
 | Identity | `aws login` works. Root is currently signed in; switch to IAM user `amdchallenge-dev` before launch. |
-| EC2 Spot G/VT quota | 0 vCPU. Increase to 4 requested; AWS Support case 179536393700944 opened. |
+| EC2 Spot G/VT quota | **4 vCPU, approved 2026-11-22** (case 179536393700944 closed) |
 | EC2 On-Demand G/VT quota | 0 vCPU (not requested) |
 | SageMaker ml.g4dn.xlarge training / spot training | 1 / 1, usable as fallback (custom container with EGL needed) |
 | Budget | `amdchallenge-total-50`: USD 50, credits not netted, actual-spend alerts at 20/50/80/100% |
-| Credits and expiry | Not yet checked (Billing console → Credits) |
+| Credits and expiry | Expire in 2027 (user-reported) |
 | Roles | `amdchallenge-ec2` instance profile (SSM and S3 `amdchallenge-*`) |
 
 ## Proposal
@@ -91,8 +91,8 @@ Every case ends with evidence in S3, a bounded instance and no automatic extra s
 
 ## Open items before launch
 
-- [ ] Quota approval (case 179536393700944).
-- [ ] Credits and expiry checked by the user.
+- [x] Quota approval: Spot G/VT 4 vCPU (2026-11-22).
+- [x] Credits: expire 2027.
 - [ ] Switch to `amdchallenge-dev` (enable console access, `aws login`).
 - [ ] Explicit go-ahead for this launch.
 - [x] Local dry run (2026-11-22, `localsim/setup.sh`). All setup steps pass in about 3 min: Miniforge 9 s, conda env 48 s, habitat-lab 15 s with `IMPORT_OK 0.3.3 0.3.3`, uv baseline 2 s, assets 97 s with 1,173 files hash-verified (266 MB). The conda env takes 4.1 GB. The smoke test fails as expected without NVIDIA: `WindowlessEglApplication::tryCreateContext(): unable to find CUDA device 0 among 2 EGL devices`. Mesa CPU EGL is not a fallback for this habitat-sim build, so a GPU instance stays necessary.

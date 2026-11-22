@@ -23,6 +23,12 @@ finish() { stamp "FINISH: $1"; echo "$1" > "$ROOT/STATUS"; sync_up; shutdown -h 
 # 1. Hard cap first, before anything can hang.
 shutdown -h "+${CAP_MIN}"
 stamp "start; cap ${CAP_MIN} min; $(curl -s -H "X-aws-ec2-metadata-token: $(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')" http://169.254.169.254/latest/meta-data/instance-type)"
+command -v unzip >/dev/null || { apt-get update -qq && apt-get install -y -qq unzip; }
+if ! command -v aws >/dev/null; then
+  curl -fsSL -o /tmp/awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
+    && unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install
+fi
+stamp "tools: $(aws --version 2>&1)"
 ( while sleep "$SYNC_SEC"; do sync_up; done ) &
 
 # 2. Kit and environments.

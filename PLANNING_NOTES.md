@@ -76,8 +76,8 @@ The first milestone is detailed in [Local validation and cloud pilot implementat
   - Budget `amdchallenge-total-50`: USD 50 over a custom period from 2026-11-01 to 2027-11-01. It counts usage before credits and includes tax. Email alerts fire when actual spend passes 20/50/80/100%. It covers the whole account, so the evamed project's spend (about USD 2 a month, USD 1.80 so far) is included, which errs toward alerting early. The forecast alert was removed because evamed's background spend made it meaningless.
   - IAM user `amdchallenge-dev` for day-to-day work: `ReadOnlyAccess`, `SignInLocalDevelopmentAccess` and the customer-managed policy `amdchallenge-compute`. That policy allows launching only g4dn.xlarge or t3.micro/small/medium in us-east-1, and starting, stopping and terminating instances. It also allows full access to buckets named `amdchallenge-*`, SageMaker training jobs on ml.g4dn.xlarge or ml.m5.large only, passing `amdchallenge-*` roles, and SSM sessions. It cannot create IAM users or policies. Console access must be enabled by root.
   - Role and instance profile `amdchallenge-ec2`: `AmazonSSMManagedInstanceCore` plus read/write on `amdchallenge-*` buckets.
-  - Quota request: EC2 "All G and VT Spot Instance Requests" to 4 vCPUs (request ID a5aa3090613e4dbf8831b3ba2137c9f03D0Mi1wH), PENDING. On-Demand G/VT stays at 0.
-- Credits, their expiry and the account plan are still unchecked. Cost Explorer API calls are billed per request, so check these in the Billing console.
+  - Quota request: EC2 "All G and VT Spot Instance Requests" to 4 vCPUs (request ID a5aa3090613e4dbf8831b3ba2137c9f03D0Mi1wH), **approved 2026-11-22; quota now 4**. On-Demand G/VT stays at 0.
+- Credits: expire in 2027 (user-reported 2026-11-22). Which services they cover is not yet recorded. Account plan still unchecked. Cost Explorer API calls are billed per request, so check these in the Billing console.
 
 ## References
 
