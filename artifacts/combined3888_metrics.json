@@ -1,0 +1,88 @@
+{
+  "datasets": {
+    "reference": "864 eps, seed 20261107-train-v1",
+    "extra001": "3024 eps, seed amdchallenge-extra-001"
+  },
+  "folds": {
+    "folds3": "data/combined/folds3.csv via competition.folds seed 41",
+    "by_source": "fold0=reference, fold1=extra001"
+  },
+  "risk_model_oof": {
+    "by_source": {
+      "baseline": 0.7708629941593895,
+      "human_only": 0.7963596993459604,
+      "baseline+human": 0.793065894219518,
+      "baseline+human_oracle": 0.8177158426456012
+    },
+    "folds3": {
+      "baseline": 0.7764514504157278,
+      "human_only": 0.7999335129560218,
+      "baseline+human": 0.7984502170149047,
+      "baseline+human_oracle": 0.8216765017018557
+    }
+  },
+  "risk_model_by_source_per_direction": {
+    "baseline": {
+      "0": 0.7746837295964492,
+      "1": 0.7698766643066908
+    },
+    "human_only": {
+      "0": 0.8009221577918156,
+      "1": 0.7951462043539776
+    },
+    "baseline+human": {
+      "0": 0.7980483716117188,
+      "1": 0.7917228320476188
+    },
+    "baseline+human_oracle": {
+      "0": 0.8245445269521094,
+      "1": 0.815845064083454
+    }
+  },
+  "perception": {
+    "by_source": {
+      "detector": {
+        "patch_AP_overall": 0.9957293574388147,
+        "frame_IoU_mean_visible": 0.9403766894753125,
+        "detection_recall": 0.9997914494264859
+      },
+      "refined": {
+        "median": 0.0259,
+        "p75": 0.0453,
+        "p90": 0.0855,
+        "p95": 0.1336,
+        "frames": 33225
+      },
+      "velocity": {
+        "median": 0.0302,
+        "p90": 0.2762,
+        "still_vs_moving_agreement": 0.8689,
+        "episodes": 3883
+      }
+    },
+    "folds3": {
+      "detector": {
+        "patch_AP_overall": 0.9974008252950549,
+        "frame_IoU_mean_visible": 0.9477570322122878,
+        "detection_recall": 0.9998212423655594
+      },
+      "refined": {
+        "median": 0.0244,
+        "p75": 0.0414,
+        "p90": 0.0738,
+        "p95": 0.1128,
+        "frames": 33175
+      },
+      "velocity": {
+        "median": 0.0268,
+        "p90": 0.2319,
+        "still_vs_moving_agreement": 0.8844,
+        "episodes": 3884
+      }
+    }
+  },
+  "public_leaderboard": {
+    "01_baseline_extratrees_3888": 0.786556067,
+    "02_human_features_3888": null
+  }
+}

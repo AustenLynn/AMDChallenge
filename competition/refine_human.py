@@ -47,47 +47,42 @@ def main(argv=None) -> int:
         folds = {r["ID"]: int(r["fold"]) for r in csv.DictReader(fh)}
     fold = np.array([folds[i] for i in ids])
 
-    geoms = []
-    for i in ids:
-        with np.load(args.data / "inputs" / f"{i}.npz") as e:
-            _, g = hs.episode_patch_features(e)
-        geoms.append({"points": g["points"].astype(np.float32), "camera": g["camera"]})
+    # Single streaming pass: per-frame raw median, ray directions and shape descriptors.
+    # Only these compact arrays are kept; geometry is recomputed per episode and discarded.
+    nE = len(ids)
+    D = np.full((nE, 9, len(hs.FRAME_DESCRIPTORS)), np.nan, np.float32)
+    MED = np.full((nE, 9, 2), np.nan); RN = np.full((nE, 9, 2), np.nan); AN = np.full((nE, 9, 2), np.nan)
+    counts = np.zeros((nE, 9), np.int32)
+    for e, i in enumerate(ids):
+        with np.load(args.data / "inputs" / f"{i}.npz") as z_e:
+            _, g = hs.episode_patch_features(z_e)
+        pe = prob[e].astype(np.float32)
+        _, counts[e] = hs.estimate_positions(pe, g, min_patches=MIN_PATCHES)
+        for f in range(9):
+            if counts[e, f] < MIN_PATCHES:
+                continue
+            r = hs.frame_descriptor(pe[f], g["points"][f], g["camera"][f], f)
+            if r is not None:
+                D[e, f], MED[e, f], RN[e, f], AN[e, f] = r
+        if (e + 1) % 1000 == 0:
+            print(f"descriptors {e + 1}/{nE}", flush=True)
 
-    # raw (uncorrected) estimates with the visibility gate, used to learn the offset
-    raw = np.full_like(old_est, np.nan)
-    counts = np.zeros(old_est.shape[:2], np.int32)
-    for e in range(len(ids)):
-        raw[e], counts[e] = hs.estimate_positions(prob[e].astype(np.float32), geoms[e], min_patches=MIN_PATCHES)
-    cams = np.stack([g["camera"][:, [0, 2]] for g in geoms])
-    ray = raw - cams
-    rn = ray / np.linalg.norm(ray, axis=-1, keepdims=True)
-    along = ((pos_true - raw) * rn).sum(-1)
-
-    est = np.full_like(raw, np.nan)
+    # Fixed ray offset (median along-ray residual on well-visible training-fold frames).
+    along = ((pos_true - MED) * RN).sum(-1)
+    est = np.full_like(old_est, np.nan)
     offsets = {}
     for k in sorted(set(fold.tolist())):
         tr = (fold != k)[:, None] & np.isfinite(along) & (counts >= WELL_VISIBLE)
         off = float(np.median(along[tr]))
         offsets[str(k)] = off
-        for e in np.flatnonzero(fold == k):
-            est[e], _ = hs.estimate_positions(prob[e].astype(np.float32), geoms[e], min_patches=MIN_PATCHES,
-                                              ray_offset=off)
+        va = fold == k
+        est[va] = MED[va] + off * RN[va]
 
-    # learned per-frame correction in ray coordinates (fit on training folds, applied to held-out fold)
-    nE = len(ids)
-    D = np.full((nE, 9, len(hs.FRAME_DESCRIPTORS)), np.nan, np.float32)
-    MED = np.full((nE, 9, 2), np.nan); RN = np.full((nE, 9, 2), np.nan); AN = np.full((nE, 9, 2), np.nan)
-    for e in range(nE):
-        for f in range(9):
-            if counts[e, f] < MIN_PATCHES:
-                continue
-            r = hs.frame_descriptor(prob[e][f].astype(np.float32), geoms[e]["points"][f], geoms[e]["camera"][f], f)
-            if r is not None:
-                D[e, f], MED[e, f], RN[e, f], AN[e, f] = r
+    # Learned per-frame correction in ray coordinates (fit on training folds, applied to held-out fold).
     has = np.isfinite(D[..., 0])
     tgt_along = ((pos_true - MED) * RN).sum(-1)
     tgt_across = ((pos_true - MED) * AN).sum(-1)
-    learned = np.full_like(raw, np.nan)
+    learned = np.full_like(est, np.nan)
     for k in sorted(set(fold.tolist())):
         trm = (fold != k)[:, None] & has & np.isfinite(tgt_along)
         vam = (fold == k)[:, None] & has
@@ -132,7 +127,8 @@ def main(argv=None) -> int:
         "velocity_error_mps": {"before_plain_fit": vel_err(old_est, False), "fixed_offset_robust": vel_err(fixed, True),
                                "learned_robust": vel_err(est, True)},
     }
-    np.savez_compressed(args.output, ids=np.array(ids), prob=prob, pos_est=est, counts=counts, pos_true=pos_true)
+    np.savez_compressed(args.output, ids=np.array(ids), prob=prob, pos_est=est, counts=counts, pos_true=pos_true,
+                        D=D, MED=MED, RN=RN, AN=AN)
     print(json.dumps(report, indent=2))
     (args.output.with_suffix(".json")).write_text(json.dumps(report, indent=2))
     return 0

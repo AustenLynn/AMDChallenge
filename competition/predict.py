@@ -1,0 +1,186 @@
+"""Fit on all training data and write a Zindi submission for the Test inputs.
+
+Two models:
+  baseline  the kit's ExtraTrees on its own features (fit on the full training set)
+  human     baseline features + human-state risk features. Stage models are fit on the full set:
+            patch detector (training-only masks as labels), per-frame root correction (fit on OOF
+            descriptors from refine_human, matching how features were produced in validation), and
+            ExtraTrees on [baseline, risk features from OOF positions].
+
+Test inputs are used for inference only: no labels, fitting or tuning touch them. The output is
+validated against SampleSubmission.csv (same IDs in the same order, nine targets, finite, in [0, 1]).
+
+  python -m competition.predict baseline --train data/combined/Train.csv \
+      --baseline-cache outputs/combined_folds3/baseline/features_cache.npz \
+      --test Test.csv --sample SampleSubmission.csv --kit Phase1TrainGenerator --output submissions/baseline.csv
+  python -m competition.predict human --train data/combined/Train.csv \
+      --baseline-cache outputs/combined_folds3/baseline/features_cache.npz \
+      --refined data/cache/combined_folds3/oof_human_learned.npz \
+      --risk-cache outputs/combined_folds3/human/risk_features.npz \
+      --test Test.csv --sample SampleSubmission.csv --kit Phase1TrainGenerator --output submissions/human.csv
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+
+from competition import human_state as hs
+from competition import risk_features as rf
+from competition.cv_baseline import load_kit_baseline, read_table
+from competition.evaluate import TARGETS, EvaluationError, _read_rows
+from competition.human_detector_cv import NEG_RATE, SEED, sample_training_rows
+from competition.refine_human import MIN_PATCHES
+
+
+def read_test(test_csv: Path) -> tuple[list[str], list[Path]]:
+    with open(test_csv, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    return [r["ID"] for r in rows], [test_csv.parent / r["sequence_path"] for r in rows]
+
+
+def fill(a: np.ndarray) -> np.ndarray:
+    return np.nan_to_num(a, nan=-1.0, posinf=99.0, neginf=-99.0)
+
+
+def load_cache(path: Path, ids: list[str], key: str = "X") -> np.ndarray:
+    with np.load(path) as z:
+        if z["ids"].tolist() != ids:
+            raise ValueError(f"{path}: IDs/order differ from the training CSV")
+        return z[key]
+
+
+def write_submission(path: Path, ids: list[str], pred: np.ndarray, sample: Path) -> dict:
+    if not (np.isfinite(pred).all() and (pred >= 0).all() and (pred <= 1).all()):
+        raise ValueError("predictions must be finite and in [0, 1]")
+    with open(sample, newline="") as fh:
+        sample_ids = [r["ID"] for r in csv.DictReader(fh)]
+    if sample_ids != ids:
+        raise ValueError("Test IDs differ from SampleSubmission order")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(("ID",) + TARGETS)
+        for i, row in zip(ids, pred):
+            w.writerow([i] + [repr(float(v)) for v in row])
+    _read_rows(path, "submission")  # same validation as the scorer
+    mono = bool((np.diff(pred.reshape(-1, 3, 3), axis=2) >= -1e-12).all())
+    return {"rows": len(ids), "path": str(path), "monotone_within_action": mono,
+            "mean_by_target": dict(zip(TARGETS, np.round(pred.mean(0), 4).tolist()))}
+
+
+def test_baseline_features(kit, paths: list[Path]) -> np.ndarray:
+    return np.stack([kit.features(p) for p in paths])
+
+
+def run_baseline(args) -> dict:
+    kit, _ = load_kit_baseline(args.kit)
+    ids, _, y = read_table(args.train)
+    Xb = load_cache(args.baseline_cache, ids)
+    test_ids, test_paths = read_test(args.test)
+    Xt = test_baseline_features(kit, test_paths)
+    model = kit.make_model().fit(Xb, y)
+    return write_submission(args.output, test_ids, model.predict(Xt), args.sample)
+
+
+def run_human(args) -> dict:
+    kit, _ = load_kit_baseline(args.kit)
+    ids, _, y = read_table(args.train)
+    data = args.train.parent
+    Xb = load_cache(args.baseline_cache, ids)
+    R = fill(load_cache(args.risk_cache, ids, "est"))
+    with np.load(args.refined) as z:
+        if z["ids"].tolist() != ids:
+            raise ValueError(f"{args.refined}: IDs/order differ from the training CSV")
+        D, MED, RN, AN, pos_true = z["D"], z["MED"], z["RN"], z["AN"], z["pos_true"]
+    test_ids, test_paths = read_test(args.test)
+    t0 = time.time()
+
+    # 1. Patch detector on all training episodes.
+    Xs, ys, ws, _ = sample_training_rows(data, ids, NEG_RATE, args.pos_rate)
+    det = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.1, max_leaf_nodes=63,
+                                         l2_regularization=1.0, random_state=SEED).fit(Xs, ys, sample_weight=ws)
+    del Xs, ys, ws
+    print(f"detector fit ({time.time() - t0:.0f}s)", flush=True)
+
+    # 2. Root correction on all training frames (OOF descriptors, as in validation).
+    has = np.isfinite(D[..., 0])
+    regs = []
+    for tgt in (((pos_true - MED) * RN).sum(-1), ((pos_true - MED) * AN).sum(-1)):
+        m = has & np.isfinite(tgt)
+        regs.append(HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
+                                                  loss="absolute_error", random_state=41).fit(D[m], tgt[m]))
+
+    # 3. Test perception -> positions -> risk features.
+    Rt = np.empty((len(test_ids), len(rf.FEATURE_NAMES)), np.float32)
+    vis = []
+    for e, p in enumerate(test_paths):
+        with np.load(p) as z:
+            feats, g = hs.episode_patch_features(z)
+            prob = det.predict_proba(feats.reshape(-1, feats.shape[-1]))[:, 1].reshape(9, hs.GH, hs.GW).astype(np.float32)
+            _, counts = hs.estimate_positions(prob, g, min_patches=MIN_PATCHES)
+            pos = np.full((9, 2), np.nan)
+            for f in range(9):
+                if counts[f] < MIN_PATCHES:
+                    continue
+                r = hs.frame_descriptor(prob[f], g["points"][f], g["camera"][f], f)
+                if r is None:
+                    continue
+                d, med, rn, an = r
+                a, c = (reg.predict(d[None])[0] for reg in regs)
+                pos[f] = med + a * rn + c * an
+            Rt[e] = rf.episode_features(z, pos, counts, g["points"][-1], prob[-1])
+            vis.append(np.isfinite(pos[:, 0]).sum())
+        if (e + 1) % 500 == 0:
+            print(f"test perception {e + 1}/{len(test_ids)} ({time.time() - t0:.0f}s)", flush=True)
+
+    # 4. Risk model on all training episodes.
+    Xt_b = test_baseline_features(kit, test_paths) if args.features == "both" else None
+    if args.features == "human":
+        model = kit.make_model().fit(R, y)
+        pred = model.predict(fill(Rt))
+    else:
+        model = kit.make_model().fit(np.hstack([Xb, R]), y)
+        pred = model.predict(np.hstack([Xt_b, fill(Rt)]))
+    info = write_submission(args.output, test_ids, pred, args.sample)
+    vis = np.array(vis)
+    train_vis = np.isfinite(load_cache(args.refined, ids, "pos_est")[..., 0]).sum(1)
+    info["visible_frames_mean"] = {"test": float(vis.mean()), "train_oof": float(train_vis.mean())}
+    info["test_episodes_without_detection"] = int((vis == 0).sum())
+    return info
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model", choices=("baseline", "human"))
+    ap.add_argument("--train", required=True, type=Path)
+    ap.add_argument("--baseline-cache", required=True, type=Path)
+    ap.add_argument("--refined", type=Path)
+    ap.add_argument("--risk-cache", type=Path)
+    ap.add_argument("--test", required=True, type=Path)
+    ap.add_argument("--sample", required=True, type=Path)
+    ap.add_argument("--kit", required=True, type=Path)
+    ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--pos-rate", type=float, default=0.5)
+    ap.add_argument("--features", choices=("human", "both"), default="human",
+                    help="risk model inputs: human-state features only (best cross-seed CV) or baseline + human")
+    args = ap.parse_args(argv)
+    if args.model == "human" and not (args.refined and args.risk_cache):
+        ap.error("human model needs --refined and --risk-cache")
+    try:
+        info = run_baseline(args) if args.model == "baseline" else run_human(args)
+    except (ValueError, EvaluationError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(info, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

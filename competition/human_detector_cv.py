@@ -1,9 +1,13 @@
-"""Out-of-fold human patch detector and position estimates on a generated dataset.
+"""Out-of-fold human patch detector and position estimates on a generated dataset (streaming).
 
 Trains a HistGradientBoosting patch classifier per fold on the training-only human_mask labels and
 predicts the held-out episodes, so every episode's probabilities come from a model that never saw it.
 Writes OOF patch probabilities and per-frame position estimates, and reports detection and position
 error against the training-only annotations.
+
+Memory stays bounded as the dataset grows: pass 1 keeps only a training sample of patches (all human
+patches at POS_RATE plus background at NEG_RATE, drawn with a per-episode seed); pass 2 recomputes
+features episode by episode for prediction. Only float16 probabilities (~55 KB/episode) are retained.
 
   python -m competition.human_detector_cv --data data/reference/generated \
       --folds artifacts/reference_folds.csv --output data/cache/human_reference
@@ -12,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 import time
@@ -24,27 +29,41 @@ from sklearn.metrics import average_precision_score
 from competition import human_state as hs
 
 NEG_RATE = 0.04
+POS_RATE = 1.0
 SEED = 41
 
 
-def load(data: Path, ids: list[str]):
-    n = len(ids)
-    X = np.empty((n, 9, hs.GH, hs.GW, len(hs.PATCH_FEATURES)), np.float16)
-    Y = np.empty((n, 9, hs.GH, hs.GW), np.float16)
-    pos_true = np.full((n, 9, 2), np.nan, np.float32)
-    geoms = []
+def episode_rng(episode_id: str) -> np.random.Generator:
+    """Sampling stream that depends only on the episode, not on file order or fold."""
+    return np.random.default_rng(int.from_bytes(hashlib.sha256(f"{SEED}/{episode_id}".encode()).digest()[:8], "big"))
+
+
+def episode_arrays(data: Path, episode_id: str):
+    with np.load(data / "inputs" / f"{episode_id}.npz") as z:
+        feats, geom = hs.episode_patch_features(z)
+    with np.load(data / "annotations" / f"{episode_id}.npz") as a:
+        labels = hs.patch_labels(a["human_mask"])
+        pos_true = a["human_position_episode"][:, [0, 2]].astype(np.float32)
+    return feats, labels, pos_true, geom
+
+
+def sample_training_rows(data: Path, ids: list[str], neg_rate: float, pos_rate: float):
+    """Pass 1: per-episode feature sample. Returns X (n, F) float32, y (n,) bool, w (n,), episode index (n,)."""
+    Xs, ys, ws, es = [], [], [], []
     t = time.time()
     for k, i in enumerate(ids):
-        with np.load(data / "inputs" / f"{i}.npz") as z:
-            f, g = hs.episode_patch_features(z)
-        with np.load(data / "annotations" / f"{i}.npz") as a:
-            Y[k] = hs.patch_labels(a["human_mask"])
-            pos_true[k] = a["human_position_episode"][:, [0, 2]]
-        X[k] = f
-        geoms.append({"points": g["points"].astype(np.float32)})
-        if (k + 1) % 200 == 0:
-            print(f"features {k + 1}/{n} ({time.time() - t:.0f}s)", flush=True)
-    return X, Y, pos_true, geoms
+        feats, labels, _, _ = episode_arrays(data, i)
+        f = feats.reshape(-1, feats.shape[-1])
+        y = labels.reshape(-1) > 0.5
+        r = episode_rng(i).random(len(y))
+        keep = np.where(y, r < pos_rate, r < neg_rate)
+        Xs.append(f[keep]); ys.append(y[keep])
+        ws.append(np.where(y[keep], 1.0 / pos_rate, 1.0 / neg_rate).astype(np.float32))
+        es.append(np.full(keep.sum(), k, np.int32))
+        if (k + 1) % 500 == 0:
+            print(f"pass 1: {k + 1}/{len(ids)} episodes, {sum(map(len, ys))} sampled patches ({time.time() - t:.0f}s)",
+                  flush=True)
+    return np.concatenate(Xs), np.concatenate(ys), np.concatenate(ws), np.concatenate(es)
 
 
 def main(argv=None) -> int:
@@ -52,6 +71,8 @@ def main(argv=None) -> int:
     ap.add_argument("--data", required=True, type=Path, help="generated/ folder with Train.csv, inputs/, annotations/")
     ap.add_argument("--folds", required=True, type=Path)
     ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--neg-rate", type=float, default=NEG_RATE)
+    ap.add_argument("--pos-rate", type=float, default=POS_RATE)
     args = ap.parse_args(argv)
 
     with open(args.data / "Train.csv", newline="") as fh:
@@ -63,46 +84,61 @@ def main(argv=None) -> int:
         print(f"error: {len(missing)} IDs without folds (e.g. {missing[:3]})", file=sys.stderr)
         return 1
     fold = np.array([folds[i] for i in ids])
+    fold_ids = sorted(set(fold.tolist()))
 
-    X, Y, pos_true, geoms = load(args.data, ids)
-    F = X.shape[-1]
-    prob = np.zeros(Y.shape, np.float16)
-    rng = np.random.default_rng(SEED)
-    per_fold = {}
-    for k in sorted(set(fold.tolist())):
-        tr = np.flatnonzero(fold != k)
-        Xtr = X[tr].reshape(-1, F)
-        ytr = (Y[tr].reshape(-1) > 0.5)
-        keep = ytr | (rng.random(len(ytr)) < NEG_RATE)
-        w = np.where(ytr[keep], 1.0, 1.0 / NEG_RATE)  # undo negative subsampling in the loss
+    Xs, ys, ws, es = sample_training_rows(args.data, ids, args.neg_rate, args.pos_rate)
+    print(f"training sample: {len(ys)} patches ({ys.sum()} human), {Xs.nbytes / 1e6:.0f} MB", flush=True)
+    models, per_fold = {}, {}
+    for k in fold_ids:
+        tr = fold[es] != k
         clf = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.1, max_leaf_nodes=63,
                                              l2_regularization=1.0, random_state=SEED)
         t = time.time()
-        clf.fit(Xtr[keep].astype(np.float32), ytr[keep], sample_weight=w)
-        va = np.flatnonzero(fold == k)
-        p = clf.predict_proba(X[va].reshape(-1, F).astype(np.float32))[:, 1]
-        prob[va] = p.reshape(len(va), 9, hs.GH, hs.GW)
-        ap_k = average_precision_score(Y[va].reshape(-1) > 0.5, p)
-        per_fold[str(k)] = {"train_patches": int(keep.sum()), "positives": int(ytr.sum()), "patch_AP": float(ap_k),
+        clf.fit(Xs[tr], ys[tr], sample_weight=ws[tr])
+        models[k] = clf
+        per_fold[str(k)] = {"train_patches": int(tr.sum()), "positives": int(ys[tr].sum()),
                             "fit_seconds": round(time.time() - t, 1)}
-        print(f"fold {k}: AP={ap_k:.4f} fit {time.time() - t:.0f}s", flush=True)
+        print(f"fold {k}: fit {time.time() - t:.0f}s", flush=True)
+    del Xs, ys, ws, es
 
-    # Evaluation against training-only annotations.
-    lab = Y > 0.5
-    pred = prob > 0.5
-    inter = (lab & pred).sum((2, 3))
-    union = (lab | pred).sum((2, 3))
-    visible = lab.sum((2, 3)) >= 3
-    pos_est = np.full_like(pos_true, np.nan)
-    counts = np.zeros(pos_true.shape[:2], np.int32)
-    for e in range(len(ids)):
-        pos_est[e], counts[e] = hs.estimate_positions(prob[e].astype(np.float32), geoms[e])
+    # Pass 2: stream held-out predictions and accumulate metrics.
+    n = len(ids)
+    prob = np.zeros((n, 9, hs.GH, hs.GW), np.float16)
+    pos_est = np.full((n, 9, 2), np.nan, np.float32)
+    pos_true = np.full((n, 9, 2), np.nan, np.float32)
+    counts = np.zeros((n, 9), np.int32)
+    inter = np.zeros((n, 9)); union = np.zeros((n, 9)); visible = np.zeros((n, 9), bool)
+    ap_scores = {k: [] for k in fold_ids}; ap_labels = {k: [] for k in fold_ids}
+    t = time.time()
+    for e, i in enumerate(ids):
+        feats, labels, pos_true[e], geom = episode_arrays(args.data, i)
+        p = models[fold[e]].predict_proba(feats.reshape(-1, feats.shape[-1]))[:, 1].reshape(labels.shape)
+        prob[e] = p
+        lab, pred = labels > 0.5, p > 0.5
+        inter[e], union[e] = (lab & pred).sum((1, 2)), (lab | pred).sum((1, 2))
+        visible[e] = lab.sum((1, 2)) >= 3
+        pos_est[e], counts[e] = hs.estimate_positions(p, geom)
+        # AP on a reproducible subsample keeps memory flat (all human patches + 10% of the rest)
+        r = episode_rng(i + "/ap").random(lab.size)
+        s = lab.reshape(-1) | (r < 0.10)
+        ap_scores[fold[e]].append(p.reshape(-1)[s].astype(np.float32))
+        ap_labels[fold[e]].append(np.stack([lab.reshape(-1)[s], np.where(lab.reshape(-1)[s], 1.0, 10.0)], 1))
+        if (e + 1) % 500 == 0:
+            print(f"pass 2: {e + 1}/{n} ({time.time() - t:.0f}s)", flush=True)
+
+    def ap_of(ks):
+        sc = np.concatenate([np.concatenate(ap_scores[k]) for k in ks])
+        lw = np.concatenate([np.concatenate(ap_labels[k]) for k in ks])
+        return float(average_precision_score(lw[:, 0].astype(bool), sc, sample_weight=lw[:, 1]))
+
+    for k in fold_ids:
+        per_fold[str(k)]["patch_AP"] = ap_of([k])
     detected = np.isfinite(pos_est[..., 0])
     err = np.hypot(*(pos_est - pos_true).transpose(2, 0, 1))
     both = visible & detected
     metrics = {
-        "episodes": len(ids), "per_fold": per_fold,
-        "patch_AP_overall": float(average_precision_score(lab.reshape(-1), prob.reshape(-1).astype(np.float32))),
+        "episodes": n, "per_fold": per_fold, "neg_rate": args.neg_rate, "pos_rate": args.pos_rate,
+        "patch_AP_overall": ap_of(fold_ids),
         "frame_IoU_mean_visible": float((inter[visible] / np.maximum(union[visible], 1)).mean()),
         "frames_visible": int(visible.sum()), "frames_total": int(visible.size),
         "detection_recall": float((detected & visible).sum() / max(visible.sum(), 1)),
