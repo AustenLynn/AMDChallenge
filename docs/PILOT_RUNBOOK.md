@@ -176,3 +176,24 @@ The forward-action targets carry most of the error (RMSE 0.27/0.38/0.41 for 1/2/
 | Throughput | ≈ 23 episodes/min overall. Shards are unequal: 1,008 / 882 / 1,134 episodes for workers 0/1/2, by family multiplier. Worker 0 is the critical path and slows to ≈ 4/min in the large scene. |
 | Cost estimate | ≈ USD 0.53 (2.2 h × USD 0.221 Spot + gp3 + IPv4), plus a few cents for the interrupted attempt. S3 now ≈ 4.4 GB ≈ USD 0.10/month. Generation spend so far ≈ USD 0.70. |
 | Verification | 3,024 rows, 0 ID overlap with the reference; targets monotone and on the 1/64 grid; all NPZ shapes/finite OK; 108/108 parity checks with 0 differences; family mix exactly 3.5× the reference; target means match the reference (e.g. forward 3 s 0.448 in both). |
+
+## Proposal: extra batches 2–5 (≈ 20,700 episodes), not launched
+
+Goal: data for a neural model and for richer intent features. Measured basis: extra batch 1 generated 3,024 episodes in 128 min on one g4dn.xlarge (us-east-1f, USD 0.221/h).
+
+| Setting | Value |
+| --- | --- |
+| Runs | 4 sequential runs, **one instance at a time**. Seeds `amdchallenge-extra-002` … `-005`, each in its own run ID and workspace. |
+| Size per run | `--per-cell 24` → 216 × 24 = **5,184 episodes** (same scene/avatar/family mix); 20,736 in total |
+| Instance | As before: g4dn.xlarge Spot, max USD 0.30/h, DLAMI Ubuntu 22.04, 100 GB gp3, no inbound, `amdchallenge-ec2` |
+| AZ | us-east-1f first. Otherwise only an AZ with Spot placement score ≥ 8 at launch time (1b/1c/1d were 9); never us-east-1a (score 1) |
+| Expected time per run | ≈ 3.7 h (128 min × 5,184/3,024 + setup) |
+| Hard cap per run | **330 min** (≈ 1.5× expected) |
+| Expected cost | ≈ USD 0.90 per run, **≈ USD 3.60 total** |
+| Worst case | ≈ USD 1.75 per run, ≈ USD 7 total, plus S3 ≈ 24 GB ≈ USD 0.55/month. Transfer to local stays within the 100 GB/month free allowance |
+| Budget position | Generation spend so far ≈ USD 0.70; after this ≈ USD 4.30 of the USD 20 generation allocation |
+| Local disk | +24 GB (≈ 60 GB free) |
+
+**Authorization requested for the whole series.** I launch the next run only after the previous one is verified and torn down. On a Spot interruption I may relaunch **the same run ID** to resume from its ledgers, at most twice per run, while the series' cumulative estimated cost stays ≤ USD 8. Any other failure, or reaching USD 8, stops the series and comes back for a decision.
+
+**Local processing changes needed:** the detector trains on a fixed episode subset (≈ 6k) to bound memory; risk/intent features stream as today (≈ 0.1 s/episode).

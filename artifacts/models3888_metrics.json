@@ -1,0 +1,23 @@
+{
+  "folds": "data/combined/folds3.csv (3,888 episodes)",
+  "risk_models_3fold": {
+    "ET risk": 0.7999335129560218,
+    "ET risk +mono": 0.7999335129560218,
+    "ET risk+intent": 0.8011120702479672,
+    "ET risk+intent +mono": 0.8011120702479672,
+    "HGB risk+intent": 0.7972961469993748,
+    "HGB risk+intent +mono": 0.7985176617922581,
+    "blend ET+HGB (risk+intent) +mono": 0.802322410590011
+  },
+  "nn_prototype_fold0": {
+    "nn": 0.7889,
+    "ET": 0.8002,
+    "HGB": 0.7971,
+    "ET+HGB": 0.8011,
+    "ET+HGB+NN(w=0.33, chosen on same fold)": 0.8036
+  },
+  "public_leaderboard": {
+    "01_baseline_extratrees_3888": 0.786556067,
+    "02_human_features_3888": 0.807456675
+  }
+}
