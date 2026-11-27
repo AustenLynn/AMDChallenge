@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from competition import human_state as hs
+from competition.human_detector_cv import load_prob
 
 CHANNELS = ("r", "g", "b", "depth", "height", "ground_dist", "bg_residual", "depth_rel_row", "human_prob")
 _IDX = {n: hs.PATCH_FEATURES.index(n) for n in ("r", "g", "b", "height", "ground_dist", "bg_residual", "depth_rel_row")}
@@ -81,7 +82,7 @@ def main(argv=None) -> int:
         ids = [r["ID"] for r in csv.DictReader(fh)]
     with np.load(args.human) as z:
         assert z["ids"].tolist() == ids, "detector OOF order differs"
-        probs = z["prob"]
+        probs = load_prob(args.human, z)
     with np.load(args.risk_cache) as z:
         assert z["ids"].tolist() == ids
         R = z["est"]
@@ -89,6 +90,13 @@ def main(argv=None) -> int:
         assert z["ids"].tolist() == ids
         I = z["I"]
     info = build([args.data / "inputs" / f"{i}.npz" for i in ids], probs, np.hstack([R, I]), args.output)
+    tel_cols = ["x", "y", "z", "heading", "pending_v", "ref_speed", "goal_x", "goal_y", "goal_z"]
+    names = [f"tel{f}_{c}" for f in range(9) for c in tel_cols] + [f"angvel{f}" for f in range(9)]
+    with np.load(args.risk_cache) as z:
+        names += [str(n) for n in z["names"]]
+    with np.load(args.intent) as z:
+        names += [str(n) for n in z["names"]]
+    (args.output / "aux_names.json").write_text(json.dumps(names))
     (args.output / "ids.json").write_text(json.dumps(ids))
     (args.output / "info.json").write_text(json.dumps(info, indent=2))
     print(json.dumps(info, indent=2))

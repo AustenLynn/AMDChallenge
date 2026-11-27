@@ -25,6 +25,25 @@ from competition.cv_baseline import per_target_rmse, read_table
 from competition.evaluate import TARGETS
 
 
+MIRROR_NEGATE_SUFFIXES = ("_z", "_heading", "goal_z")
+MIRROR_NEGATE_NAMES = {"h_side_now", "h_vz", "h_v_side", "h_v9_side", "goal_side", "pending_w", "heading_sin", "dv_side"}
+
+
+def mirror_signs(names: list[str]) -> np.ndarray:
+    """Sign per aux column under a left-right mirror of the world (episode z -> -z, yaw -> -yaw).
+
+    Telemetry z, heading and goal side flip; angular velocity flips; lateral human features flip.
+    Distances, forward quantities, speeds and absolute lateral offsets are invariant.
+    """
+    sign = np.ones(len(names), np.float32)
+    for k, n in enumerate(names):
+        if n.startswith("tel") and n.endswith(MIRROR_NEGATE_SUFFIXES):
+            sign[k] = -1
+        elif n.startswith("angvel") or n in MIRROR_NEGATE_NAMES:
+            sign[k] = -1
+    return sign
+
+
 def seed_everything(seed: int) -> None:
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -37,6 +56,18 @@ def monotone_head(logits: torch.Tensor) -> torch.Tensor:
     p2 = p1 + (1 - p1) * s[..., 1]
     p3 = p2 + (1 - p2) * s[..., 2]
     return torch.stack([p1, p2, p3], -1).reshape(-1, 9)
+
+
+class AuxNet(nn.Module):
+    """MLP on the aux vector only (benchmark for how much the frames add)."""
+
+    def __init__(self, aux_dim: int, dropout: float = 0.2):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(aux_dim, 256), nn.ReLU(inplace=True), nn.Dropout(dropout),
+                                 nn.Linear(256, 256), nn.ReLU(inplace=True), nn.Dropout(dropout), nn.Linear(256, 9))
+
+    def forward(self, x, aux):
+        return monotone_head(self.net(aux))
 
 
 class RiskNet(nn.Module):
@@ -76,22 +107,34 @@ class RiskNet(nn.Module):
         return monotone_head(self.head(torch.cat([g, self.aux(aux)], 1)))
 
 
-def train_fold(X, A, y, tr, va, args, device, log):
-    seed_everything(args.seed)
+def train_fold(X, A, y, tr, va, args, device, log, seed, signs=None):
+    seed_everything(seed)
     mu, sd = A[tr].mean(0), A[tr].std(0) + 1e-6
-    A_n = ((A - mu) / sd).clip(-6, 6).astype(np.float32)
-    model = RiskNet(X.shape[2], A.shape[1], args.width, args.dropout, args.stem_stride).to(device)
+    norm = lambda a: ((a - mu) / sd).clip(-6, 6).astype(np.float32)
+    A_n = norm(A)
+    A_m = norm(A * signs) if signs is not None else None   # mirrored aux, normalised with the same stats
+    if args.aux_only:
+        model = AuxNet(A.shape[1], args.dropout).to(device)
+    else:
+        model = RiskNet(X.shape[2], A.shape[1], args.width, args.dropout, args.stem_stride).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps = args.epochs * int(np.ceil(len(tr) / args.batch))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=steps, pct_start=0.15)
     yt = torch.from_numpy(y.astype(np.float32))
-    rng = np.random.default_rng(args.seed)
+    rng = np.random.default_rng(seed)
 
-    def batches(idx, shuffle):
+    def batches(idx, shuffle, augment=False):
         idx = rng.permutation(idx) if shuffle else idx
         for s in range(0, len(idx), args.batch):
             j = np.sort(idx[s:s + args.batch])
-            yield (torch.from_numpy(X[j].astype(np.float32)).to(device), torch.from_numpy(A_n[j]).to(device),
+            xb = X[j].astype(np.float32) if not args.aux_only else np.zeros((len(j), 1, 1, 1, 1), np.float32)
+            ab = A_n[j].copy()
+            if augment and A_m is not None:
+                flip = rng.random(len(j)) < 0.5
+                if not args.aux_only:
+                    xb[flip] = xb[flip][..., ::-1]
+                ab[flip] = A_m[j][flip]
+            yield (torch.from_numpy(np.ascontiguousarray(xb)).to(device), torch.from_numpy(ab).to(device),
                    yt[j].to(device), j)
 
     def predict(idx):
@@ -107,7 +150,7 @@ def train_fold(X, A, y, tr, va, args, device, log):
     for ep in range(args.epochs):
         model.train()
         t0, tot, n = time.time(), 0.0, 0
-        for xb, ab, yb, _ in batches(tr, True):
+        for xb, ab, yb, _ in batches(tr, True, augment=args.mirror_aug):
             loss = ((model(xb, ab) - yb) ** 2).mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -139,6 +182,9 @@ def main(argv=None) -> int:
     ap.add_argument("--only-fold", type=int)
     ap.add_argument("--eval-every", type=int, default=5)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--seeds", type=int, default=1, help="average predictions of this many seeds per fold")
+    ap.add_argument("--mirror-aug", action="store_true", help="random left-right mirror of frames and aux signs")
+    ap.add_argument("--aux-only", action="store_true", help="MLP on aux features only (no frames)")
     args = ap.parse_args(argv)
     torch.set_num_threads(args.threads)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -152,6 +198,10 @@ def main(argv=None) -> int:
     fold = np.array([folds[i] for i in ids])
     X = np.load(args.cache / "frames.npy", mmap_mode="r")
     A = np.load(args.cache / "aux.npy")
+    signs = None
+    if args.mirror_aug:
+        names = json.loads((args.cache / "aux_names.json").read_text())
+        signs = mirror_signs(names)
     args.output.mkdir(parents=True, exist_ok=True)
     logf = open(args.output / "train.log", "a")
 
@@ -166,9 +216,16 @@ def main(argv=None) -> int:
             continue
         tr, va = np.flatnonzero(fold != k), np.flatnonzero(fold == k)
         log(f"fold {k}: train {len(tr)} val {len(va)}")
-        p, hist, _, _ = train_fold(X, A, y, tr, va, args, device, log)
+        ps, hists = [], []
+        for sd_ in range(args.seeds):
+            p, hist, _, _ = train_fold(X, A, y, tr, va, args, device, log, args.seed + 1000 * sd_, signs)
+            ps.append(p); hists.append(hist)
+            if args.seeds > 1:
+                log(f"  seed {sd_}: {1 - float(per_target_rmse(y[va], p).mean()):.4f}  "
+                    f"ensemble so far {1 - float(per_target_rmse(y[va], np.mean(ps, 0)).mean()):.4f}")
+        p = np.mean(ps, 0)
         oof[va] = p
-        report["folds"][str(k)] = {"score": 1 - float(per_target_rmse(y[va], p).mean()), "history": hist}
+        report["folds"][str(k)] = {"score": 1 - float(per_target_rmse(y[va], p).mean()), "history": hists}
     done = np.isfinite(oof[:, 0])
     r = per_target_rmse(y[done], oof[done])
     report.update(rows=int(done.sum()), score=1 - float(r.mean()), rmse_by_target=dict(zip(TARGETS, map(float, r))))

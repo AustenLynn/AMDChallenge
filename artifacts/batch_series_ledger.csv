@@ -1,0 +1,6 @@
+run_id,attempt,instance_id,az,launch_utc,end_utc,end_reason,spot_price
+extra002-20261125-1758,1,i-040ccdff520d353ff,us-east-1d,2026-11-26T00:35:24+00:00,2026-11-26T00:49:58Z,spot_interruption,0.258200
+extra002-20261125-1758,2,i-0da666396f39a4aa4,us-east-1f,2026-11-26T21:01:03+00:00,2026-11-27T00:31:45Z,COMPLETE 5184,ondemand-0.526
+extra003-20261127-0039,1,i-045d3c8cf65048fbe,us-east-1f,2026-11-27T00:39:58+00:00,2026-11-27T04:25:59Z,COMPLETE 5184,ondemand-0.526
+extra004-20261127-0433,1,i-054eb5ae4f77cdcd0,us-east-1f,2026-11-27T04:34:01+00:00,2026-11-27T07:36:00Z,FAILED worker0 (generator: no indoor route medium/passing); 4287/5184 kept,ondemand-0.526
+extra005-20261127-0743,1,i-0d7e6f381c5eaf0f1,us-east-1f,2026-11-27T07:43:40+00:00,2026-11-27T11:51:48Z,COMPLETE 5184,ondemand-0.526

@@ -67,3 +67,22 @@ class CombineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoadProbTests(unittest.TestCase):
+    def test_inline_and_sidecar(self):
+        try:
+            import numpy as np
+            from competition.human_detector_cv import load_prob
+        except ImportError:
+            self.skipTest("numpy/sklearn not installed")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            arr = np.arange(24, dtype=np.float16).reshape(2, 3, 4)
+            np.savez(d / "inline.npz", prob=arr)
+            np.save(d / "oof_prob.npy", arr)
+            np.savez(d / "side.npz", prob_file=np.array("oof_prob.npy"))
+            for name in ("inline.npz", "side.npz"):
+                z = np.load(d / name)
+                np.testing.assert_array_equal(np.asarray(load_prob(d / name, z)), arr)
+            self.assertIsInstance(load_prob(d / "side.npz", np.load(d / "side.npz")), np.memmap)

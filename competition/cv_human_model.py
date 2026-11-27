@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from competition import human_state as hs
+from competition.human_detector_cv import load_prob
 from competition import risk_features as rf
 from competition.cv_baseline import cross_validate, load_kit_baseline, per_target_rmse, read_table
 from competition.evaluate import TARGETS
@@ -58,7 +59,7 @@ def main(argv=None) -> int:
         Xb = z["X"]
     with np.load(args.human) as z:
         assert z["ids"].tolist() == ids, "human OOF IDs/order differ from Train.csv"
-        pos_est, counts, pos_true, prob = z["pos_est"], z["counts"], z["pos_true"], z["prob"]
+        pos_est, counts, pos_true, prob = z["pos_est"], z["counts"], z["pos_true"], load_prob(args.human, z)
 
     args.output.mkdir(parents=True, exist_ok=True)
     cache = args.output / "risk_features.npz"

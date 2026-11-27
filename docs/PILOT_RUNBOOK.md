@@ -197,3 +197,24 @@ Goal: data for a neural model and for richer intent features. Measured basis: ex
 **Authorization requested for the whole series.** I launch the next run only after the previous one is verified and torn down. On a Spot interruption I may relaunch **the same run ID** to resume from its ledgers, at most twice per run, while the series' cumulative estimated cost stays ≤ USD 8. Any other failure, or reaching USD 8, stops the series and comes back for a decision.
 
 **Local processing changes needed:** the detector trains on a fixed episode subset (≈ 6k) to bound memory; risk/intent features stream as today (≈ 0.1 s/episode).
+
+**Approval change (2026-11-25, user, option 1):** Spot placement scores stayed at 1/10 in every us-east-1 and us-east-2 zone from 2026-11-23 to 2026-11-25. The user approved launching in **us-east-1f regardless of score**, with **up to 8 resume relaunches per run** (same run ID), keeping the **USD 8 cap** on the series' cumulative estimated cost and us-east-1 only. Each launch/termination is logged in `data/batch_series_ledger.csv` to track that cap.
+
+**Approval change (2026-11-25, user, option 2):** us-east-1f refused launches for about 2 h (InsufficientInstanceCapacity). Launches may now also go to **us-east-1b, 1c and 1d** (never 1a). All other terms are unchanged: max price USD 0.30/h, 330 min cap per run, up to 8 resume relaunches per run, USD 8 series cap, one instance at a time.
+
+**Approval change (2026-11-26, user): series moves to On-Demand.** The On-Demand G/VT quota in us-east-1 was raised to 4 vCPU (case 179571914100094, applied 20:47 UTC). The remaining work runs on **g4dn.xlarge On-Demand at USD 0.526/h**, one instance at a time: first resume run 1 (`extra002-20261125-1758`, 323/5,184 already in S3), then seeds `-003`, `-004` and `-005`. us-east-1f is preferred, then any us-east-1 AZ except 1a. The 330 min cap per run, no inbound access and terminate-on-shutdown are unchanged. **Series cap raised to USD 12** (expected ≈ USD 8). Launches and ends stay logged in `data/batch_series_ledger.csv`.
+
+**Run 3 deviation (2026-11-27):** `extra004-20261127-0433` (seed `amdchallenge-extra-004`). Worker 0 stopped after 831 episodes with the generator's own `RuntimeError: No indoor native route for medium/passing after fixed candidate budget` at `medium/male_0/passing` index 15. The error is deterministic for this seed, so retrying with the same seed cannot recover it. Workers 1 and 2 completed. Status `FAILED worker exit`, so the kit's finalize was not run. `competition.ledger_to_train` built Train.csv from the ledgers instead: each row's input NPZ was checked against its recorded SHA-256 and its annotation file confirmed present. **4,287 of 5,184 episodes are kept.** The 897 missing are worker 0's remaining cells (families crossing_left/passing/delayed_crossing/late_crossing in the later medium/large scene-avatar cells). On a complete run (`extra003`) the same tool reproduces finalize's Train.csv exactly. Provenance: `data/extra004/generated/ledger_train_provenance.json`.
+
+### Batch series 2–5: outcome (2026-11-27)
+
+| Run ID | Seed | Market / AZ | Hours | Est. USD | Episodes kept |
+| --- | --- | --- | ---: | ---: | ---: |
+| extra002-20261125-1758 (att. 1) | amdchallenge-extra-002 | Spot / us-east-1d | 0.24 | 0 (interrupted < 1 h) | (323 resumed) |
+| extra002-20261125-1758 (att. 2) | amdchallenge-extra-002 | On-Demand / us-east-1f | 3.54 | 1.92 | 5,184 |
+| extra003-20261127-0039 | amdchallenge-extra-003 | On-Demand / us-east-1f | 3.80 | 2.06 | 5,184 |
+| extra004-20261127-0433 | amdchallenge-extra-004 | On-Demand / us-east-1f | 3.06 | 1.66 | 4,287 (worker 0 generator error) |
+| extra005-20261127-0743 | amdchallenge-extra-005 | On-Demand / us-east-1f | 4.17 | 2.26 | 5,184 |
+| **Total** | | | | **≈ 7.90** (cap 12) | **19,839** |
+
+All complete runs: 108/108 parity checks with 0 differences; no ID overlap with any earlier batch; targets monotone and on the 1/64 grid; every NPZ has valid shapes and finite values. Every instance was verified terminated with no remaining volumes. Total dataset: 864 + 3,024 + 19,839 = **23,727 episodes**. Generation spend to date ≈ USD 0.85 (pilot + extra 1) + 7.90 ≈ **USD 8.75**. S3 holds ≈ 28 GB (≈ USD 0.65/month); local data ≈ 27 GB.

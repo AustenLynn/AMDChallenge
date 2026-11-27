@@ -7,7 +7,8 @@ error against the training-only annotations.
 
 Memory stays bounded as the dataset grows: pass 1 keeps only a training sample of patches (all human
 patches at POS_RATE plus background at NEG_RATE, drawn with a per-episode seed); pass 2 recomputes
-features episode by episode for prediction. Only float16 probabilities (~55 KB/episode) are retained.
+features episode by episode for prediction. Probabilities go to a memory-mapped float16 file
+(oof_prob.npy, ~55 KB/episode on disk), so RAM does not grow with the number of episodes.
 
   python -m competition.human_detector_cv --data data/reference/generated \
       --folds artifacts/reference_folds.csv --output data/cache/human_reference
@@ -38,6 +39,13 @@ def episode_rng(episode_id: str) -> np.random.Generator:
     return np.random.default_rng(int.from_bytes(hashlib.sha256(f"{SEED}/{episode_id}".encode()).digest()[:8], "big"))
 
 
+def load_prob(npz_path: Path, z) -> np.ndarray:
+    """Patch probabilities for an OOF/refined npz: inline array (older files) or memory-mapped sidecar."""
+    if "prob" in z.files:
+        return z["prob"]
+    return np.load(Path(npz_path).parent / str(z["prob_file"]), mmap_mode="r")
+
+
 def episode_arrays(data: Path, episode_id: str):
     with np.load(data / "inputs" / f"{episode_id}.npz") as z:
         feats, geom = hs.episode_patch_features(z)
@@ -47,11 +55,20 @@ def episode_arrays(data: Path, episode_id: str):
     return feats, labels, pos_true, geom
 
 
-def sample_training_rows(data: Path, ids: list[str], neg_rate: float, pos_rate: float):
+def in_train_subset(episode_id: str, fraction: float) -> bool:
+    """Deterministic, order-independent episode subset for detector training (bounds memory on big data)."""
+    if fraction >= 1.0:
+        return True
+    return episode_rng(episode_id + "/subset").random() < fraction
+
+
+def sample_training_rows(data: Path, ids: list[str], neg_rate: float, pos_rate: float, train_fraction: float = 1.0):
     """Pass 1: per-episode feature sample. Returns X (n, F) float32, y (n,) bool, w (n,), episode index (n,)."""
     Xs, ys, ws, es = [], [], [], []
     t = time.time()
     for k, i in enumerate(ids):
+        if not in_train_subset(i, train_fraction):
+            continue
         feats, labels, _, _ = episode_arrays(data, i)
         f = feats.reshape(-1, feats.shape[-1])
         y = labels.reshape(-1) > 0.5
@@ -73,6 +90,8 @@ def main(argv=None) -> int:
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--neg-rate", type=float, default=NEG_RATE)
     ap.add_argument("--pos-rate", type=float, default=POS_RATE)
+    ap.add_argument("--train-fraction", type=float, default=1.0,
+                    help="train the detector on this deterministic fraction of episodes (all are still predicted)")
     args = ap.parse_args(argv)
 
     with open(args.data / "Train.csv", newline="") as fh:
@@ -86,7 +105,7 @@ def main(argv=None) -> int:
     fold = np.array([folds[i] for i in ids])
     fold_ids = sorted(set(fold.tolist()))
 
-    Xs, ys, ws, es = sample_training_rows(args.data, ids, args.neg_rate, args.pos_rate)
+    Xs, ys, ws, es = sample_training_rows(args.data, ids, args.neg_rate, args.pos_rate, args.train_fraction)
     print(f"training sample: {len(ys)} patches ({ys.sum()} human), {Xs.nbytes / 1e6:.0f} MB", flush=True)
     models, per_fold = {}, {}
     for k in fold_ids:
@@ -103,7 +122,9 @@ def main(argv=None) -> int:
 
     # Pass 2: stream held-out predictions and accumulate metrics.
     n = len(ids)
-    prob = np.zeros((n, 9, hs.GH, hs.GW), np.float16)
+    args.output.mkdir(parents=True, exist_ok=True)
+    prob = np.lib.format.open_memmap(args.output / "oof_prob.npy", mode="w+", dtype=np.float16,
+                                     shape=(n, 9, hs.GH, hs.GW))
     pos_est = np.full((n, 9, 2), np.nan, np.float32)
     pos_true = np.full((n, 9, 2), np.nan, np.float32)
     counts = np.zeros((n, 9), np.int32)
@@ -118,18 +139,19 @@ def main(argv=None) -> int:
         inter[e], union[e] = (lab & pred).sum((1, 2)), (lab | pred).sum((1, 2))
         visible[e] = lab.sum((1, 2)) >= 3
         pos_est[e], counts[e] = hs.estimate_positions(p, geom)
-        # AP on a reproducible subsample keeps memory flat (all human patches + 10% of the rest)
-        r = episode_rng(i + "/ap").random(lab.size)
-        s = lab.reshape(-1) | (r < 0.10)
-        ap_scores[fold[e]].append(p.reshape(-1)[s].astype(np.float32))
-        ap_labels[fold[e]].append(np.stack([lab.reshape(-1)[s], np.where(lab.reshape(-1)[s], 1.0, 10.0)], 1))
+        # AP on a compact reproducible sample: 20% of episodes, their human patches + 10% of the rest
+        if in_train_subset(i + "/ap", 0.2):
+            r = episode_rng(i + "/ap").random(lab.size)
+            s_ = lab.reshape(-1) | (r < 0.10)
+            ap_scores[fold[e]].append(p.reshape(-1)[s_].astype(np.float16))
+            ap_labels[fold[e]].append(lab.reshape(-1)[s_])
         if (e + 1) % 500 == 0:
             print(f"pass 2: {e + 1}/{n} ({time.time() - t:.0f}s)", flush=True)
 
     def ap_of(ks):
-        sc = np.concatenate([np.concatenate(ap_scores[k]) for k in ks])
-        lw = np.concatenate([np.concatenate(ap_labels[k]) for k in ks])
-        return float(average_precision_score(lw[:, 0].astype(bool), sc, sample_weight=lw[:, 1]))
+        sc = np.concatenate([np.concatenate(ap_scores[k]) for k in ks]).astype(np.float32)
+        lb = np.concatenate([np.concatenate(ap_labels[k]) for k in ks])
+        return float(average_precision_score(lb, sc, sample_weight=np.where(lb, 1.0, 10.0)))
 
     for k in fold_ids:
         per_fold[str(k)]["patch_AP"] = ap_of([k])
@@ -138,6 +160,7 @@ def main(argv=None) -> int:
     both = visible & detected
     metrics = {
         "episodes": n, "per_fold": per_fold, "neg_rate": args.neg_rate, "pos_rate": args.pos_rate,
+        "train_fraction": args.train_fraction,
         "patch_AP_overall": ap_of(fold_ids),
         "frame_IoU_mean_visible": float((inter[visible] / np.maximum(union[visible], 1)).mean()),
         "frames_visible": int(visible.sum()), "frames_total": int(visible.size),
@@ -148,9 +171,9 @@ def main(argv=None) -> int:
         "position_bias_m": {"x": float(np.nanmean((pos_est - pos_true)[both][:, 0])),
                             "z": float(np.nanmean((pos_est - pos_true)[both][:, 1]))},
     }
-    args.output.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(args.output / "oof_human.npz", ids=np.array(ids), prob=prob, pos_est=pos_est,
-                        counts=counts, pos_true=pos_true)
+    prob.flush()
+    np.savez_compressed(args.output / "oof_human.npz", ids=np.array(ids), prob_file=np.array("oof_prob.npy"),
+                        pos_est=pos_est, counts=counts, pos_true=pos_true)
     (args.output / "metrics.json").write_text(json.dumps(metrics, indent=2))
     print(json.dumps({k: v for k, v in metrics.items() if k != "per_fold"}, indent=2))
     return 0

@@ -12,6 +12,7 @@ competition.cv_human_model can consume it.
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import json
 import sys
@@ -21,6 +22,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from competition import human_state as hs
+from competition.human_detector_cv import load_prob
 from competition import risk_features as rf
 
 MIN_PATCHES = 20
@@ -42,7 +44,9 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     z = np.load(args.human)
-    ids, prob, pos_true, old_est = z["ids"].tolist(), z["prob"], z["pos_true"], z["pos_est"]
+    ids, prob, pos_true, old_est = z["ids"].tolist(), load_prob(args.human, z), z["pos_true"], z["pos_est"]
+    prob_ref = os.path.relpath(Path(args.human).parent / str(z["prob_file"]), Path(args.output).parent) \
+        if "prob_file" in z.files else None
     with open(args.folds, newline="") as fh:
         folds = {r["ID"]: int(r["fold"]) for r in csv.DictReader(fh)}
     fold = np.array([folds[i] for i in ids])
@@ -127,8 +131,9 @@ def main(argv=None) -> int:
         "velocity_error_mps": {"before_plain_fit": vel_err(old_est, False), "fixed_offset_robust": vel_err(fixed, True),
                                "learned_robust": vel_err(est, True)},
     }
-    np.savez_compressed(args.output, ids=np.array(ids), prob=prob, pos_est=est, counts=counts, pos_true=pos_true,
-                        D=D, MED=MED, RN=RN, AN=AN)
+    extra = {"prob_file": np.array(prob_ref)} if prob_ref else {"prob": np.asarray(prob)}
+    np.savez_compressed(args.output, ids=np.array(ids), pos_est=est, counts=counts, pos_true=pos_true,
+                        D=D, MED=MED, RN=RN, AN=AN, **extra)
     print(json.dumps(report, indent=2))
     (args.output.with_suffix(".json")).write_text(json.dumps(report, indent=2))
     return 0
