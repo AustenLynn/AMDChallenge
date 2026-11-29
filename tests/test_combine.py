@@ -65,10 +65,6 @@ class CombineTests(unittest.TestCase):
             combine([e], self.d / "o3")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LoadProbTests(unittest.TestCase):
     def test_inline_and_sidecar(self):
         try:
@@ -86,3 +82,7 @@ class LoadProbTests(unittest.TestCase):
                 z = np.load(d / name)
                 np.testing.assert_array_equal(np.asarray(load_prob(d / name, z)), arr)
             self.assertIsInstance(load_prob(d / "side.npz", np.load(d / "side.npz")), np.memmap)
+
+
+if __name__ == "__main__":
+    unittest.main()
